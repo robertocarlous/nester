@@ -23,6 +23,10 @@ import {
 } from "lucide-react";
 import { formatTvl, type Vault as VaultType, type MarketType } from "@/lib/mock-vaults";
 import { useVaultFilters, type FilterType } from "@/hooks/use-vault-filters";
+import {
+    VaultSparkline,
+    isBackendVaultId,
+} from "@/components/vault/VaultSparkline";
 
 // ── Market type labels ───────────────────────────────────────────────────────
 
@@ -236,6 +240,9 @@ function VaultRow({ vault, index, onSelect }: { vault: VaultType; index: number;
                     <span className="text-[11px] text-black/60">APY</span>
                     <InfoTooltip text="Annual Percentage Yield — the projected yearly return on your supplied assets." />
                 </div>
+                {isBackendVaultId(vault.id) && (
+                    <VaultSparkline vaultId={vault.id} period="7d" />
+                )}
             </div>
 
             {/* TVL */}
@@ -310,6 +317,9 @@ function VaultGridCard({ vault, index, onSelect }: { vault: VaultType; index: nu
                     </div>
                     <p className="font-mono text-2xl text-black">{vault.currentApy.toFixed(1)}%</p>
                     <p className="text-[11px] text-black/60 mt-0.5">{vault.apyRange} range</p>
+                    {isBackendVaultId(vault.id) && (
+                        <VaultSparkline vaultId={vault.id} period="7d" />
+                    )}
                 </div>
                 <div>
                     <div className="flex items-center gap-1 mb-1">

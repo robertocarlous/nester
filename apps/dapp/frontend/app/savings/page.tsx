@@ -38,6 +38,10 @@ import {
 import SavingsChart, { type ChartDataPoint } from "@/components/analytics/SavingsChart";
 import { vaultsApi } from "@/lib/api/vaults";
 import { intelligenceApi, type SavingsPlanResponse } from "@/lib/api/intelligence";
+import {
+    VaultSparkline,
+    isBackendVaultId,
+} from "@/components/vault/VaultSparkline";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -379,6 +383,9 @@ function SavingsVaultCard({
                     <div className="text-right">
                         <p className="font-mono text-2xl text-black leading-none">{vault.apyLabel}</p>
                         <p className="text-[10px] text-black/60 font-medium uppercase tracking-wide mt-1">APY</p>
+                        {isBackendVaultId(vault.id) && (
+                            <VaultSparkline vaultId={vault.id} period="7d" />
+                        )}
                     </div>
                     <InfoTooltip text={vault.summary} />
                 </div>
