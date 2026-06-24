@@ -77,6 +77,19 @@ func (m *mockSavingsGoalService) Delete(_ context.Context, userID, goalID uuid.U
 	return nil
 }
 
+func (m *mockSavingsGoalService) GetVelocity(_ context.Context, userID, goalID uuid.UUID) (savingsgoal.SavingsVelocity, error) {
+	g, ok := m.goals[goalID]
+	if !ok || g.UserID != userID {
+		return savingsgoal.SavingsVelocity{}, savingsgoal.ErrGoalNotFound
+	}
+	return savingsgoal.SavingsVelocity{
+		GoalID:          goalID,
+		RemainingAmount: g.TargetAmount.Sub(g.CurrentAmount),
+		DaysRemaining:   10,
+		OnTrack:         true,
+	}, nil
+}
+
 func withAuthUser(next http.Handler, userID uuid.UUID) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u := auth.User{ID: userID.String(), WalletAddress: "GTEST"}
@@ -115,5 +128,38 @@ func TestSavingsGoalHandler_CRUD(t *testing.T) {
 	defer listResp.Body.Close()
 	if listResp.StatusCode != http.StatusOK {
 		t.Fatalf("list status = %d, want 200", listResp.StatusCode)
+	}
+}
+
+func TestSavingsGoalHandler_VelocityNotFound(t *testing.T) {
+	ownerID := uuid.New()
+	otherID := uuid.New()
+	goalID := uuid.New()
+
+	svc := &mockSavingsGoalService{goals: map[uuid.UUID]savingsgoal.SavingsGoal{
+		goalID: {
+			ID:            goalID,
+			UserID:        ownerID,
+			TargetAmount:  decimal.NewFromInt(1000),
+			CurrentAmount: decimal.NewFromInt(100),
+		},
+	}}
+	h := NewSavingsGoalHandler(svc)
+
+	mux := http.NewServeMux()
+	h.Register(mux)
+	handler := middleware.Logging(slog.New(slog.NewTextHandler(io.Discard, nil)))(
+		withAuthUser(mux, otherID),
+	)
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "/api/v1/users/savings-goals/" + goalID.String() + "/velocity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("velocity status = %d, want 404", resp.StatusCode)
 	}
 }

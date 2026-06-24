@@ -24,6 +24,7 @@ type SavingsGoalManager interface {
 	List(ctx context.Context, userID uuid.UUID) ([]savingsgoal.SavingsGoal, error)
 	Update(ctx context.Context, userID, goalID uuid.UUID, in service.UpdateSavingsGoalInput) (savingsgoal.SavingsGoal, error)
 	Delete(ctx context.Context, userID, goalID uuid.UUID) error
+	GetVelocity(ctx context.Context, userID, goalID uuid.UUID) (savingsgoal.SavingsVelocity, error)
 }
 
 type SavingsGoalHandler struct {
@@ -38,6 +39,7 @@ func (h *SavingsGoalHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/users/savings-goals", h.create)
 	mux.HandleFunc("GET /api/v1/users/savings-goals", h.list)
 	mux.HandleFunc("GET /api/v1/users/savings-goals/{id}", h.get)
+	mux.HandleFunc("GET /api/v1/users/savings-goals/{id}/velocity", h.velocity)
 	mux.HandleFunc("PATCH /api/v1/users/savings-goals/{id}", h.update)
 	mux.HandleFunc("DELETE /api/v1/users/savings-goals/{id}", h.delete)
 }
@@ -110,6 +112,24 @@ func (h *SavingsGoalHandler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.WriteJSON(w, http.StatusOK, response.OK(goal))
+}
+
+func (h *SavingsGoalHandler) velocity(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.authenticatedUserID(w, r)
+	if !ok {
+		return
+	}
+	goalID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("goal id must be a valid UUID"))
+		return
+	}
+	velocity, err := h.svc.GetVelocity(r.Context(), userID, goalID)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	response.WriteJSON(w, http.StatusOK, response.OK(velocity))
 }
 
 func (h *SavingsGoalHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -215,6 +235,8 @@ func (h *SavingsGoalHandler) writeError(w http.ResponseWriter, r *http.Request, 
 		response.WriteJSON(w, http.StatusNotFound, response.NotFound("savings goal"))
 	case errors.Is(err, savingsgoal.ErrInvalidGoal):
 		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr(err.Error()))
+	case errors.Is(err, savingsgoal.ErrGoalDeadlinePassed):
+		response.WriteJSON(w, http.StatusBadRequest, response.ValidationErr("goal deadline has passed"))
 	default:
 		logpkg.FromContext(r.Context()).Error("savings goal handler failed", "error", err.Error())
 		response.WriteJSON(w, http.StatusInternalServerError, response.Err(http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error"))

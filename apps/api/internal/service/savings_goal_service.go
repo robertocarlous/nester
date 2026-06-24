@@ -14,10 +14,14 @@ import (
 
 type SavingsGoalService struct {
 	repo savingsgoal.Repository
+	now  func() time.Time
 }
 
 func NewSavingsGoalService(repo savingsgoal.Repository) *SavingsGoalService {
-	return &SavingsGoalService{repo: repo}
+	return &SavingsGoalService{
+		repo: repo,
+		now:  func() time.Time { return time.Now().UTC() },
+	}
 }
 
 type CreateSavingsGoalInput struct {
@@ -112,6 +116,76 @@ func (s *SavingsGoalService) Delete(ctx context.Context, userID, goalID uuid.UUI
 	return s.repo.Delete(ctx, goalID, userID)
 }
 
+func (s *SavingsGoalService) GetVelocity(ctx context.Context, userID, goalID uuid.UUID) (savingsgoal.SavingsVelocity, error) {
+	goal, err := s.repo.GetByID(ctx, goalID)
+	if err != nil {
+		return savingsgoal.SavingsVelocity{}, err
+	}
+	if goal.UserID != userID {
+		return savingsgoal.SavingsVelocity{}, savingsgoal.ErrGoalNotFound
+	}
+
+	enriched, err := s.enrichProgress(ctx, *goal)
+	if err != nil {
+		return savingsgoal.SavingsVelocity{}, err
+	}
+
+	now := s.now()
+	if now.After(enriched.Deadline) {
+		return savingsgoal.SavingsVelocity{}, savingsgoal.ErrGoalDeadlinePassed
+	}
+
+	remaining := enriched.TargetAmount.Sub(enriched.CurrentAmount)
+	if remaining.IsNegative() {
+		remaining = decimal.Zero
+	}
+
+	if enriched.CurrentAmount.GreaterThanOrEqual(enriched.TargetAmount) || !remaining.IsPositive() {
+		return savingsgoal.SavingsVelocity{
+			GoalID:          enriched.ID,
+			RemainingAmount: decimal.Zero,
+			DaysRemaining:   0,
+			OnTrack:         true,
+		}, nil
+	}
+
+	daysRemaining := daysUntilDeadline(now, enriched.Deadline)
+	requiredDaily := remaining
+	if daysRemaining > 0 {
+		requiredDaily = remaining.Div(decimal.NewFromInt(int64(daysRemaining)))
+	}
+
+	velocity := savingsgoal.SavingsVelocity{
+		GoalID:              enriched.ID,
+		RemainingAmount:     remaining,
+		DaysRemaining:       daysRemaining,
+		RequiredDailyUSDC:   requiredDaily,
+		RequiredWeeklyUSDC:  requiredDaily.Mul(decimal.NewFromInt(7)),
+		RequiredMonthlyUSDC: requiredDaily.Mul(decimal.NewFromInt(30)),
+	}
+
+	since := now.Add(-30 * 24 * time.Hour)
+	totalDeposits, err := s.repo.SumUserDepositsSince(ctx, userID, enriched.Currency, since)
+	if err != nil {
+		return savingsgoal.SavingsVelocity{}, err
+	}
+	avgDaily := totalDeposits.Div(decimal.NewFromInt(30))
+	velocity.OnTrack = avgDaily.GreaterThanOrEqual(requiredDaily)
+
+	if !velocity.OnTrack {
+		projected := enriched.CurrentAmount
+		if daysRemaining > 0 {
+			projected = projected.Add(avgDaily.Mul(decimal.NewFromInt(int64(daysRemaining))))
+		}
+		shortfall := enriched.TargetAmount.Sub(projected)
+		if shortfall.IsPositive() {
+			velocity.ProjectedShortfall = shortfall
+		}
+	}
+
+	return velocity, nil
+}
+
 func (s *SavingsGoalService) enrichProgress(ctx context.Context, goal savingsgoal.SavingsGoal) (savingsgoal.SavingsGoal, error) {
 	balance, err := s.repo.SumVaultBalance(ctx, goal.UserID, goal.Currency)
 	if err != nil {
@@ -129,6 +203,16 @@ func (s *SavingsGoalService) enrichProgress(ctx context.Context, goal savingsgoa
 		goal.ProgressPct = pct
 	}
 	return goal, nil
+}
+
+func daysUntilDeadline(now, deadline time.Time) int {
+	nowDay := now.UTC().Truncate(24 * time.Hour)
+	deadlineDay := deadline.UTC().Truncate(24 * time.Hour)
+	days := int(deadlineDay.Sub(nowDay).Hours() / 24)
+	if days < 0 {
+		return 0
+	}
+	return days
 }
 
 func validateSavingsGoalInput(target decimal.Decimal, currency string, deadline time.Time) error {

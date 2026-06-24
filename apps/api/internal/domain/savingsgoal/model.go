@@ -10,9 +10,10 @@ import (
 )
 
 var (
-	ErrGoalNotFound    = errors.New("savings goal not found")
-	ErrInvalidGoal     = errors.New("invalid savings goal")
-	ErrUnauthorized    = errors.New("unauthorized")
+	ErrGoalNotFound        = errors.New("savings goal not found")
+	ErrInvalidGoal         = errors.New("invalid savings goal")
+	ErrUnauthorized        = errors.New("unauthorized")
+	ErrGoalDeadlinePassed  = errors.New("goal deadline has passed")
 )
 
 type SavingsGoal struct {
@@ -28,6 +29,18 @@ type SavingsGoal struct {
 	UpdatedAt     time.Time       `json:"updated_at"`
 }
 
+// SavingsVelocity describes the deposit rate needed to reach a savings goal on time.
+type SavingsVelocity struct {
+	GoalID              uuid.UUID       `json:"goal_id"`
+	RemainingAmount     decimal.Decimal `json:"remaining_amount"`
+	DaysRemaining       int             `json:"days_remaining"`
+	RequiredDailyUSDC   decimal.Decimal `json:"required_daily_usdc"`
+	RequiredWeeklyUSDC  decimal.Decimal `json:"required_weekly_usdc"`
+	RequiredMonthlyUSDC decimal.Decimal `json:"required_monthly_usdc"`
+	OnTrack             bool            `json:"on_track"`
+	ProjectedShortfall  decimal.Decimal `json:"projected_shortfall,omitempty"`
+}
+
 type Repository interface {
 	Create(ctx context.Context, goal *SavingsGoal) error
 	ListByUser(ctx context.Context, userID uuid.UUID) ([]SavingsGoal, error)
@@ -35,4 +48,5 @@ type Repository interface {
 	Update(ctx context.Context, goal *SavingsGoal) error
 	Delete(ctx context.Context, id, userID uuid.UUID) error
 	SumVaultBalance(ctx context.Context, userID uuid.UUID, currency string) (decimal.Decimal, error)
+	SumUserDepositsSince(ctx context.Context, userID uuid.UUID, currency string, since time.Time) (decimal.Decimal, error)
 }

@@ -113,6 +113,27 @@ func (r *SavingsGoalRepository) SumVaultBalance(ctx context.Context, userID uuid
 	return decimal.NewFromString(total.String)
 }
 
+func (r *SavingsGoalRepository) SumUserDepositsSince(ctx context.Context, userID uuid.UUID, currency string, since time.Time) (decimal.Decimal, error) {
+	var total sql.NullString
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(vt.amount), 0)
+		FROM vault_transactions vt
+		JOIN vaults v ON v.id = vt.vault_id
+		WHERE vt.user_id = $1
+		  AND vt.type = 'deposit'
+		  AND vt.created_at >= $2
+		  AND v.currency = $3
+		  AND v.deleted_at IS NULL
+	`, userID, since, currency).Scan(&total)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	if !total.Valid || total.String == "" {
+		return decimal.Zero, nil
+	}
+	return decimal.NewFromString(total.String)
+}
+
 type savingsGoalScanner interface {
 	Scan(dest ...any) error
 }
