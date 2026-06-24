@@ -3,13 +3,17 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
+
+var ErrProtocolNotFound = errors.New("protocol not found")
 
 // YieldPool represents a single DeFiLlama yield pool entry.
 type YieldPool struct {
@@ -25,6 +29,12 @@ type YieldPool struct {
 	RiskScore float64  `json:"riskScore"`
 }
 
+// ProtocolDetail is the response payload for a single-protocol yield query.
+type ProtocolDetail struct {
+	Protocol string      `json:"protocol"`
+	Pools    []YieldPool `json:"pools"`
+}
+
 type yieldCacheEntry struct {
 	pools     []YieldPool
 	expiresAt time.Time
@@ -32,11 +42,11 @@ type yieldCacheEntry struct {
 
 // YieldService aggregates DeFiLlama yield pool data for a given chain.
 type YieldService struct {
-	httpClient    *http.Client
-	defiLlamaURL  string
-	cacheMu       sync.Mutex
-	cache         map[string]yieldCacheEntry
-	cacheTTL      time.Duration
+	httpClient   *http.Client
+	defiLlamaURL string
+	cacheMu      sync.Mutex
+	cache        map[string]yieldCacheEntry
+	cacheTTL     time.Duration
 }
 
 const defaultYieldCacheTTL = 5 * time.Minute
@@ -70,8 +80,57 @@ type defiLlamaPoolsResponse struct {
 // GetYieldOpportunities fetches pools for the given chain from DeFiLlama,
 // scores them by risk-adjusted APY, and returns the top `limit` results.
 func (s *YieldService) GetYieldOpportunities(ctx context.Context, chain string, limit int) ([]YieldPool, error) {
-	cacheKey := fmt.Sprintf("%s:%d", chain, limit)
-	if cached := s.fromCache(cacheKey); cached != nil {
+	pools, err := s.getChainPools(ctx, chain)
+	if err != nil {
+		return nil, err
+	}
+
+	sorted := append([]YieldPool(nil), pools...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return riskAdjustedAPY(sorted[i]) > riskAdjustedAPY(sorted[j])
+	})
+
+	if limit > 0 && len(sorted) > limit {
+		sorted = sorted[:limit]
+	}
+
+	return sorted, nil
+}
+
+// GetProtocolDetail returns all Stellar pools for the given protocol, sorted by APY descending.
+func (s *YieldService) GetProtocolDetail(ctx context.Context, protocol string) (ProtocolDetail, error) {
+	protocol = strings.TrimSpace(protocol)
+	if protocol == "" {
+		return ProtocolDetail{}, ErrProtocolNotFound
+	}
+
+	pools, err := s.getChainPools(ctx, "Stellar")
+	if err != nil {
+		return ProtocolDetail{}, err
+	}
+
+	matched := make([]YieldPool, 0)
+	for _, pool := range pools {
+		if strings.EqualFold(pool.Project, protocol) {
+			matched = append(matched, pool)
+		}
+	}
+	if len(matched) == 0 {
+		return ProtocolDetail{}, ErrProtocolNotFound
+	}
+
+	sort.Slice(matched, func(i, j int) bool {
+		return matched[i].APY > matched[j].APY
+	})
+
+	return ProtocolDetail{
+		Protocol: strings.ToLower(protocol),
+		Pools:    matched,
+	}, nil
+}
+
+func (s *YieldService) getChainPools(ctx context.Context, chain string) ([]YieldPool, error) {
+	if cached := s.fromCache(chain); cached != nil {
 		return cached, nil
 	}
 
@@ -128,16 +187,7 @@ func (s *YieldService) GetYieldOpportunities(ctx context.Context, chain string, 
 		pools = append(pools, pool)
 	}
 
-	// Sort by risk-adjusted APY descending.
-	sort.Slice(pools, func(i, j int) bool {
-		return riskAdjustedAPY(pools[i]) > riskAdjustedAPY(pools[j])
-	})
-
-	if limit > 0 && len(pools) > limit {
-		pools = pools[:limit]
-	}
-
-	s.toCache(cacheKey, pools)
+	s.toCache(chain, pools)
 	return pools, nil
 }
 

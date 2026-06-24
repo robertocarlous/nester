@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 // YieldOpportunitiesProvider is the service surface the handler depends on.
 type YieldOpportunitiesProvider interface {
 	GetYieldOpportunities(ctx context.Context, chain string, limit int) ([]service.YieldPool, error)
+	GetProtocolDetail(ctx context.Context, protocol string) (service.ProtocolDetail, error)
 }
 
 // YieldHandler serves GET /api/v1/yield-opportunities.
@@ -27,6 +29,7 @@ func NewYieldHandler(svc YieldOpportunitiesProvider) *YieldHandler {
 
 func (h *YieldHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/yield-opportunities", h.list)
+	mux.HandleFunc("GET /api/v1/yield-opportunities/{protocol}", h.protocolDetail)
 }
 
 func (h *YieldHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -50,4 +53,25 @@ func (h *YieldHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.WriteJSON(w, http.StatusOK, response.OK(pools))
+}
+
+func (h *YieldHandler) protocolDetail(w http.ResponseWriter, r *http.Request) {
+	protocol := strings.TrimSpace(r.PathValue("protocol"))
+	if protocol == "" {
+		response.WriteJSON(w, http.StatusNotFound, response.Err(http.StatusNotFound, "PROTOCOL_NOT_FOUND", "protocol not found"))
+		return
+	}
+
+	detail, err := h.svc.GetProtocolDetail(r.Context(), protocol)
+	if err != nil {
+		if errors.Is(err, service.ErrProtocolNotFound) {
+			response.WriteJSON(w, http.StatusNotFound, response.Err(http.StatusNotFound, "PROTOCOL_NOT_FOUND", "protocol not found"))
+			return
+		}
+		logpkg.FromContext(r.Context()).Error("yield protocol detail fetch failed", "protocol", protocol, "error", err.Error())
+		response.WriteJSON(w, http.StatusServiceUnavailable, response.Err(http.StatusServiceUnavailable, "UPSTREAM_ERROR", "yield data temporarily unavailable"))
+		return
+	}
+
+	response.WriteJSON(w, http.StatusOK, response.OK(detail))
 }
